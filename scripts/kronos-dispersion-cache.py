@@ -19,6 +19,9 @@ os.environ.setdefault("KRONOS_REPO_PATH", "external/Kronos")
 def main():
     job = json.load(open(sys.argv[1]))
     os.environ["KRONOS_MAX_SAMPLES"] = str(job["sampleCount"])
+    if job.get("modelId"):
+        # A fine-tuned predictor (local directory); the tokenizer stays the pretrained one.
+        os.environ["KRONOS_MODEL_ID"] = job["modelId"]
     spec = importlib.util.spec_from_file_location("kronos_worker", "server/kronos_worker.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

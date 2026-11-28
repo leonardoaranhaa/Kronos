@@ -28,7 +28,7 @@ import { runFuturesValidation } from '../futures/validate';
 import { runKronosVolValidation } from '../volatility/kronos-vol';
 import { runVolTarget } from '../volatility/targeting';
 import { importForward } from '../volatility/forward-import';
-import { runKronosCombo, runKronosS32, writeS32Job } from '../volatility/kronos-combo';
+import { registerFtTrials, runKronosCombo, runKronosFt, runKronosS32, writeFtJob, writeS32Job } from '../volatility/kronos-combo';
 import { futuresRoot as volTargetRoot } from '../futures/paths';
 import { runVolatilityValidation } from '../volatility/validate';
 
@@ -159,11 +159,17 @@ async function main(): Promise<void> {
     console.log(writeS32Job());
     return;
   }
-  if (named === 'kronos-s32') {
-    const result = runKronosS32();
+  if (named === 'kronos-s32' || named === 'kronos-ft') {
+    const result = named === 'kronos-s32' ? runKronosS32() : runKronosFt();
+    const tag = named === 'kronos-s32' ? 's32' : 'ft';
     console.log(`previsões no cache: ${result.forecasts}/${result.expected}`);
-    console.log(`kronos-vol-s32: ${result.skill.verdict}. ${result.skill.sentence}`);
-    console.log(`kronos-combo-s32: ${result.combo.verdict}. ${result.combo.sentence}`);
+    console.log(`kronos-vol-${tag}: ${result.skill.verdict}. ${result.skill.sentence}`);
+    console.log(`kronos-combo-${tag}: ${result.combo.verdict}. ${result.combo.sentence}`);
+    return;
+  }
+  if (named === 'kronos-ft-job') {
+    registerFtTrials('reports/trial-log.jsonl');
+    console.log(writeFtJob());
     return;
   }
   if (named === 'kronos-combo') {

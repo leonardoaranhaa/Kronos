@@ -413,3 +413,14 @@ test('the Kronos combination passes only when the Kronos column carries informat
   assert.equal(scoreKronosCombo(make(false)).verdict, 'reprovada');
   assert.equal(scoreKronosCombo(make(true).slice(0, 100)).verdict, 'inconclusiva');
 });
+
+test('the fine-tuning trial reuses both gates unchanged and never shares a cache with the pretrained run', async () => {
+  const combo = await import('../server/volatility/kronos-combo');
+  const vol = await import('../server/volatility/kronos-vol');
+  const protocol = await import('../server/volatility/protocol');
+  assert.deepEqual(combo.KRONOS_FT_PROTOCOL.gates, [protocol.KRONOS_VOL_PROTOCOL.id, combo.KRONOS_COMBO_PROTOCOL.id]);
+  assert.equal(combo.KRONOS_FT_PROTOCOL.sampleCount, combo.KRONOS_S32_PROTOCOL.sampleCount);
+  assert.ok(Date.parse(combo.KRONOS_FT_PROTOCOL.trainEnd) < Date.parse(protocol.VOL_PROTOCOL.windowStart));
+  const bars = Array.from({ length: 300 }, (_, index) => ({ openTime: index * 3_600_000, closeTime: index * 3_600_000 + 3_599_999, open: 1, high: 1, low: 1, close: 1, volume: 1, takerBuyVolume: 0, quoteVolume: 1, takerBuyQuoteVolume: 0 }));
+  assert.notEqual(vol.kronosCacheFile(bars, 32, 'ft1').path, vol.kronosCacheFile(bars, 32).path);
+});

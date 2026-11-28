@@ -154,25 +154,87 @@ export const KRONOS_S32_PROTOCOL = Object.freeze({
   gates: [KRONOS_VOL_PROTOCOL.id, KRONOS_COMBO_PROTOCOL.id]
 });
 
-function s32Params(strategy: string): Record<string, unknown> {
+/**
+ * Fine-tuning (Fase 5). Frozen before training started: scripts/kronos-finetune.py trains only
+ * the Kronos-small predictor on BTCUSDT 1h from 2020-01 to 2024-10 (all before the test window),
+ * with the pretrained tokenizer frozen, lr 4e-5, batch 16, 2 epochs, seed 42, 90/10 split by time,
+ * best validation loss kept. The fine-tuned model is then scored on the same 32-path cache recipe
+ * and judged by the same two gates, unchanged. Two trials: kronos-vol-ft, kronos-combo-ft.
+ * If validation loss never improves on the pretrained model, nothing is saved and both trials are
+ * recorded as not run (the pretrained result already stands).
+ */
+export const KRONOS_FT_PROTOCOL = Object.freeze({
+  id: 'kronos-ft-v1',
+  registeredAt: '2026-11-28T16:55:00.000Z',
+  sampleCount: 32,
+  modelDir: 'models/kronos-small-btc1h',
+  trainData: 'data/finetune/BTCUSDT_1h_2020-01_2024-10.csv',
+  trainEnd: '2024-10-31T23:00:00.000Z',
+  lr: 4e-5,
+  batch: 16,
+  epochs: 2,
+  seed: 42,
+  gates: [KRONOS_VOL_PROTOCOL.id, KRONOS_COMBO_PROTOCOL.id]
+});
+
+interface Variant {
+  protocol: string;
+  registeredAt: string;
+  sampleCount: number;
+  strategies: readonly [string, string];
+  cacheTag: string;
+  jobFile: string;
+  modelId?: string;
+  extra?: Record<string, unknown>;
+}
+
+const S32: Variant = {
+  protocol: KRONOS_S32_PROTOCOL.id,
+  registeredAt: KRONOS_S32_PROTOCOL.registeredAt,
+  sampleCount: KRONOS_S32_PROTOCOL.sampleCount,
+  strategies: ['kronos-vol-s32', 'kronos-combo-s32'],
+  cacheTag: '',
+  jobFile: join('data', 'research-cache', 'kronos-s32-job.json')
+};
+
+const FT: Variant = {
+  protocol: KRONOS_FT_PROTOCOL.id,
+  registeredAt: KRONOS_FT_PROTOCOL.registeredAt,
+  sampleCount: KRONOS_FT_PROTOCOL.sampleCount,
+  strategies: ['kronos-vol-ft', 'kronos-combo-ft'],
+  cacheTag: 'ft1',
+  jobFile: join('data', 'research-cache', 'kronos-ft-job.json'),
+  modelId: KRONOS_FT_PROTOCOL.modelDir,
+  extra: {
+    trainData: KRONOS_FT_PROTOCOL.trainData,
+    trainEnd: KRONOS_FT_PROTOCOL.trainEnd,
+    lr: KRONOS_FT_PROTOCOL.lr,
+    batch: KRONOS_FT_PROTOCOL.batch,
+    epochs: KRONOS_FT_PROTOCOL.epochs,
+    seed: KRONOS_FT_PROTOCOL.seed
+  }
+};
+
+function variantParams(variant: Variant, strategy: string): Record<string, unknown> {
   return {
-    protocol: KRONOS_S32_PROTOCOL.id,
-    registeredAt: KRONOS_S32_PROTOCOL.registeredAt,
-    sampleCount: KRONOS_S32_PROTOCOL.sampleCount,
-    gate: strategy === 'kronos-vol-s32' ? KRONOS_VOL_PROTOCOL.id : KRONOS_COMBO_PROTOCOL.id,
+    protocol: variant.protocol,
+    registeredAt: variant.registeredAt,
+    sampleCount: variant.sampleCount,
+    gate: strategy === variant.strategies[0] ? KRONOS_VOL_PROTOCOL.id : KRONOS_COMBO_PROTOCOL.id,
     symbol: 'BTCUSDT',
-    horizon: KRONOS_VOL_PROTOCOL.horizonBars
+    horizon: KRONOS_VOL_PROTOCOL.horizonBars,
+    ...(variant.extra ?? {})
   };
 }
 
-export function registerS32Trials(trialLog: string, points: number | null = null, measured = false): void {
-  for (const strategy of ['kronos-vol-s32', 'kronos-combo-s32']) {
-    const params = s32Params(strategy);
+function registerVariant(variant: Variant, trialLog: string, points: number | null, measured: boolean): void {
+  for (const strategy of variant.strategies) {
+    const params = variantParams(variant, strategy);
     upsertTrial(trialLog, {
       id: trialId(volKronosFamily(), strategy, params),
       family: volKronosFamily(),
       strategy,
-      recordedAt: KRONOS_S32_PROTOCOL.registeredAt,
+      recordedAt: variant.registeredAt,
       trials: 1,
       sharpe: null,
       periods: points,
@@ -182,18 +244,25 @@ export function registerS32Trials(trialLog: string, points: number | null = null
   }
 }
 
+export function registerS32Trials(trialLog: string, points: number | null = null, measured = false): void {
+  registerVariant(S32, trialLog, points, measured);
+}
+
+export function registerFtTrials(trialLog: string, points: number | null = null, measured = false): void {
+  registerVariant(FT, trialLog, points, measured);
+}
+
 function frozenKlines(root: string): KlineBar[] {
   return readJsonl<KlineBar>(join(symbolDir(root, 'BTCUSDT'), 'klines-1h.jsonl'))
     .filter(bar => bar.openTime >= Date.parse(VOL_PROTOCOL.windowStart) && bar.openTime < Date.parse(VOL_PROTOCOL.windowEnd))
     .sort((a, b) => a.openTime - b.openTime);
 }
 
-/** Job file for scripts/kronos-dispersion-cache.py. */
-export function writeS32Job(options: { root?: string; file?: string } = {}): string {
+function writeJob(variant: Variant, options: { root?: string; file?: string }): string {
   const root = options.root ?? futuresRoot();
   const klines = frozenKlines(root);
-  const cache = kronosCacheFile(klines, KRONOS_S32_PROTOCOL.sampleCount);
-  const file = options.file ?? join('data', 'research-cache', 'kronos-s32-job.json');
+  const cache = kronosCacheFile(klines, variant.sampleCount, variant.cacheTag);
+  const file = options.file ?? variant.jobFile;
   mkdirSync(join('data', 'research-cache'), { recursive: true });
   writeFileSync(file, JSON.stringify({
     klinesFile: join(symbolDir(root, 'BTCUSDT'), 'klines-1h.jsonl'),
@@ -202,20 +271,37 @@ export function writeS32Job(options: { root?: string; file?: string } = {}): str
     openTimes: kronosDecisionIndexes(klines).map(index => klines[index].openTime),
     context: VOL_PROTOCOL.kronosContext,
     horizon: VOL_PROTOCOL.kronosHorizonBars,
-    sampleCount: KRONOS_S32_PROTOCOL.sampleCount,
+    sampleCount: variant.sampleCount,
     datasetSha256: cache.sha,
-    cacheFile: cache.path
+    cacheFile: cache.path,
+    ...(variant.modelId ? { modelId: variant.modelId } : {})
   }));
   return file;
 }
 
-export function runKronosS32(options: { root?: string; trialLog?: string } = {}): { skill: ReturnType<typeof judgeKronosVol>; combo: ComboResult; forecasts: number; expected: number } {
+/** Job files for scripts/kronos-dispersion-cache.py. */
+export function writeS32Job(options: { root?: string; file?: string } = {}): string {
+  return writeJob(S32, options);
+}
+
+export function writeFtJob(options: { root?: string; file?: string } = {}): string {
+  return writeJob(FT, options);
+}
+
+export interface VariantResult {
+  skill: ReturnType<typeof judgeKronosVol>;
+  combo: ComboResult;
+  forecasts: number;
+  expected: number;
+}
+
+function runVariant(variant: Variant, options: { root?: string; trialLog?: string }): VariantResult {
   const trialLog = options.trialLog ?? 'reports/trial-log.jsonl';
-  registerS32Trials(trialLog);
+  registerVariant(variant, trialLog, null, false);
   const root = options.root ?? futuresRoot();
   const klines = frozenKlines(root);
   const funding = readJsonl<FundingPrint>(join(symbolDir(root, 'BTCUSDT'), 'funding.jsonl'));
-  const file = kronosCacheFile(klines, KRONOS_S32_PROTOCOL.sampleCount);
+  const file = kronosCacheFile(klines, variant.sampleCount, variant.cacheTag);
   const cache = loadForecastCache(file.path, file.sha);
   const indexes = kronosDecisionIndexes(klines);
   const forecasts = indexes.filter(index => cache.has(klines[index].openTime)).length;
@@ -223,6 +309,14 @@ export function runKronosS32(options: { root?: string; trialLog?: string } = {})
   const skill = judgeKronosVol(rows);
   const combo = scoreKronosCombo(rows);
   // A partial cache is not a measurement: only a full one is recorded as measured.
-  if (forecasts === indexes.length) registerS32Trials(trialLog, rows.length, true);
+  if (forecasts === indexes.length) registerVariant(variant, trialLog, rows.length, true);
   return { skill, combo, forecasts, expected: indexes.length };
+}
+
+export function runKronosS32(options: { root?: string; trialLog?: string } = {}): VariantResult {
+  return runVariant(S32, options);
+}
+
+export function runKronosFt(options: { root?: string; trialLog?: string } = {}): VariantResult {
+  return runVariant(FT, options);
 }

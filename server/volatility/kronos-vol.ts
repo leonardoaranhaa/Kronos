@@ -136,9 +136,9 @@ function writeRunManifest(directory: string, input: {
 }
 
 /** Where the frozen-window forecasts live. Shared with the combination study. */
-export function kronosCacheFile(klines: readonly KlineBar[], sampleCount: number = VOL_PROTOCOL.kronosSampleCount): { sha: string; path: string } {
+export function kronosCacheFile(klines: readonly KlineBar[], sampleCount: number = VOL_PROTOCOL.kronosSampleCount, tag = ''): { sha: string; path: string } {
   const sha = datasetKey(klines);
-  const suffix = sampleCount === VOL_PROTOCOL.kronosSampleCount ? '' : `_s${sampleCount}`;
+  const suffix = (sampleCount === VOL_PROTOCOL.kronosSampleCount ? '' : `_s${sampleCount}`) + (tag ? `_${tag}` : '');
   return { sha, path: join('data', 'research-cache', `BTCUSDT_1h_vol_kronos_${sha.slice(0, 12)}${suffix}.jsonl`) };
 }
 

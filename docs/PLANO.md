@@ -170,3 +170,27 @@ O retrospectivo não dá motivo para otimismo: a regra perdeu para comprar e seg
 - Início de dezembro: funding de novembro publicado; o forward passa a ter blocos.
 - 27/02/2027: leitura interina.
 - 29/11/2027: veredito.
+
+## 9. Kronos com 32 amostras e fine-tuning — 28 de novembro de 2026
+
+### 32 amostras por previsão (`kronos-s32-v1`): reprovado
+
+Mesmos 1.439 pontos, mesma semente por timestamp, T e top_p; só o número de caminhos sobe de 4 para 32 (≈ 3,4 h de CPU). Critérios `kronos-vol-v2` e `kronos-combo-v1` sem mudança. `npm run validate -- --strategy kronos-s32`.
+
+| Tentativa | Kronos | Referência | p DM | Veredito |
+| --- | --- | --- | --- | --- |
+| kronos-vol-s32 | QLIKE −6,447 | HAR −8,289; vol 24h −8,255 | 1,000 | reprovada |
+| kronos-combo-s32 | HAR+Kronos −8,227 | HAR −8,228 | 0,58 | reprovada |
+
+Com 32 caminhos a correlação de rank com a variância realizada sobe de 0,32 para 0,43: havia ruído de amostragem, e ele saiu. O que sobra ainda é um sinal mais fraco do que o do próprio histórico de volatilidade (HAR), e somá-lo ao HAR não melhora nada. O ruído das 4 amostras não explicava a reprovação.
+
+### Fine-tuning (`kronos-ft-v1`): pré-registrado, em execução
+
+- Treina só o preditor Kronos-small, com o tokenizer pré-treinado congelado (`scripts/kronos-finetune.py`).
+- Dados: BTCUSDT 1h de 2020-01 a 2024-10, tudo antes da janela de teste; 90/10 por tempo; lr 4e-5, batch 16, 2 épocas, semente 42; guarda o melhor na validação.
+- Avaliação: cache de 32 caminhos com o modelo ajustado (`npm run validate -- --strategy kronos-ft-job`, depois o script de cache e `--strategy kronos-ft`), julgado pelos mesmos dois critérios.
+- Se a perda de validação não melhorar a do modelo pré-treinado, nada é salvo e as duas tentativas ficam como não executadas.
+- Tentativas na família vol-kronos: 7 de 10 depois desta (v1, v2, combo, s32 ×2, ft ×2).
+- Custo: ≈ 3,7 h de treino + ≈ 3,4 h de cache nesta máquina de 4 CPUs.
+
+Se o fine-tuning também reprovar, a frente "Kronos prevê volatilidade melhor que um HAR" fica encerrada com este modelo e estes dados, e o que continua de pé é o forward da Fase 4.
