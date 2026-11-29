@@ -204,11 +204,22 @@ Checagens informativas (não mudam o veredito; script de diagnóstico rodado uma
 - Placebo com a coluna do Kronos deslocada no tempo: 100 decisões p 0,25; 300 decisões p 0,026 (ganho 7× menor); 600 decisões p 0,92. O teste DM é um pouco liberal aqui; o resultado real fica bem acima dos placebos.
 - Ressalva: a janela 2024-11 a 2026-11 já foi olhada por estudos anteriores. O modelo e o critério foram congelados antes, mas ainda é um único ativo.
 
-### Replicação fora da amostra (`kronos-ft-replica-v1`): pré-registrada, em execução
+### Replicação fora da amostra (`kronos-ft-replica-v1`): reprovada
 
-- O mesmo modelo ajustado só com BTC, sem nenhum reajuste, aplicado a ETHUSDT e SOLUSDT na mesma janela, com o critério `kronos-combo-v1` sem mudança.
-- **Passa só se as duas moedas passarem.**
-- Duas tentativas (kronos-combo-ft-eth, kronos-combo-ft-sol): a família vol-kronos fica com 9 de 10.
-- Comandos: `--strategy kronos-replica-job`, o script de cache para cada job e `--strategy kronos-replica`. Custo ≈ 3 h de CPU por moeda.
+O mesmo modelo ajustado só com BTC, sem reajuste, aplicado a ETH e SOL na mesma janela, com o critério `kronos-combo-v1` sem mudança. Regra registrada no commit a96f1c9, antes de qualquer previsão: passa só se as duas moedas passarem.
 
-Se a replicação passar, o próximo passo é levar o HAR + Kronos ajustado para um forward congelado próprio, com início depois do registro (o forward da Fase 4 já começou e não muda). Se não passar, o resultado em BTC fica como achado isolado e não vira produto.
+| Moeda | HAR + Kronos ajustado | HAR | Ganho | p DM | Veredito |
+| --- | --- | --- | --- | --- | --- |
+| BTC (amostra original) | −8,284 | −8,228 | 0,056 | 0,0001 | aprovada |
+| ETH (fora da amostra) | −7,362 | −7,297 | 0,066 | 0,0019 | aprovada |
+| SOL (fora da amostra) | −7,100 | −7,094 | 0,006 | 0,20 | reprovada |
+
+**A replicação reprovou.** O sinal aparece com força e tamanho parecidos em BTC e ETH; em SOL vai na mesma direção, mas é dez vezes menor e não se separa do ruído. A família vol-kronos fecha com 9 de 10 tentativas usadas.
+
+### O que isso quer dizer
+
+- O Kronos sozinho não prevê volatilidade melhor que um HAR, em nenhuma versão testada.
+- O Kronos ajustado em BTC tem informação complementar ao HAR em BTC e ETH, as duas moedas mais líquidas. Não generaliza para SOL.
+- Pelo critério que nós mesmos fixamos, isso **não vira produto**: é um achado de pesquisa, com escopo limitado.
+- A única forma honesta de ir além é dado novo: um forward congelado do HAR + Kronos ajustado em BTC e ETH, com início depois do registro. Ele usa dado que ninguém viu, então escolher BTC e ETH depois de ver SOL não vicia o teste; mas precisa de registro próprio e prazo fixo. Não foi iniciado.
+- O forward da Fase 4 (vol targeting com HAR, sem Kronos) segue como está: interina em 27/02/2027, veredito em 29/11/2027.
