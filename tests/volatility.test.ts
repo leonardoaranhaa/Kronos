@@ -424,3 +424,11 @@ test('the fine-tuning trial reuses both gates unchanged and never shares a cache
   const bars = Array.from({ length: 300 }, (_, index) => ({ openTime: index * 3_600_000, closeTime: index * 3_600_000 + 3_599_999, open: 1, high: 1, low: 1, close: 1, volume: 1, takerBuyVolume: 0, quoteVolume: 1, takerBuyQuoteVolume: 0 }));
   assert.notEqual(vol.kronosCacheFile(bars, 32, 'ft1').path, vol.kronosCacheFile(bars, 32).path);
 });
+
+test('the replication reuses the fine-tuned model and the combination gate, and needs both symbols', async () => {
+  const combo = await import('../server/volatility/kronos-combo');
+  assert.equal(combo.KRONOS_FT_REPLICA_PROTOCOL.gate, combo.KRONOS_COMBO_PROTOCOL.id);
+  assert.equal(combo.KRONOS_FT_REPLICA_PROTOCOL.source, combo.KRONOS_FT_PROTOCOL.id);
+  assert.deepEqual([...combo.KRONOS_FT_REPLICA_PROTOCOL.symbols], ['ETHUSDT', 'SOLUSDT']);
+  assert.ok(Date.parse(combo.KRONOS_FT_REPLICA_PROTOCOL.registeredAt) > Date.parse(combo.KRONOS_FT_PROTOCOL.registeredAt));
+});

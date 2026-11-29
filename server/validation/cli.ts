@@ -28,7 +28,7 @@ import { runFuturesValidation } from '../futures/validate';
 import { runKronosVolValidation } from '../volatility/kronos-vol';
 import { runVolTarget } from '../volatility/targeting';
 import { importForward } from '../volatility/forward-import';
-import { registerFtTrials, runKronosCombo, runKronosFt, runKronosS32, writeFtJob, writeS32Job } from '../volatility/kronos-combo';
+import { registerFtTrials, runKronosCombo, runKronosFt, runKronosReplica, runKronosS32, writeFtJob, writeReplicaJobs, writeS32Job } from '../volatility/kronos-combo';
 import { futuresRoot as volTargetRoot } from '../futures/paths';
 import { runVolatilityValidation } from '../volatility/validate';
 
@@ -165,6 +165,18 @@ async function main(): Promise<void> {
     console.log(`previsões no cache: ${result.forecasts}/${result.expected}`);
     console.log(`kronos-vol-${tag}: ${result.skill.verdict}. ${result.skill.sentence}`);
     console.log(`kronos-combo-${tag}: ${result.combo.verdict}. ${result.combo.sentence}`);
+    return;
+  }
+  if (named === 'kronos-replica-job') {
+    for (const file of writeReplicaJobs()) console.log(file);
+    return;
+  }
+  if (named === 'kronos-replica') {
+    const result = runKronosReplica();
+    for (const cell of result.cells) {
+      console.log(`${cell.symbol}: previsões ${cell.result.forecasts}/${cell.result.expected}; ${cell.result.combo.verdict}. ${cell.result.combo.sentence}`);
+    }
+    console.log(`replicação: ${result.verdict} (as duas moedas precisam ser aprovadas)`);
     return;
   }
   if (named === 'kronos-ft-job') {

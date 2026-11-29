@@ -184,13 +184,31 @@ Mesmos 1.439 pontos, mesma semente por timestamp, T e top_p; só o número de ca
 
 Com 32 caminhos a correlação de rank com a variância realizada sobe de 0,32 para 0,43: havia ruído de amostragem, e ele saiu. O que sobra ainda é um sinal mais fraco do que o do próprio histórico de volatilidade (HAR), e somá-lo ao HAR não melhora nada. O ruído das 4 amostras não explicava a reprovação.
 
-### Fine-tuning (`kronos-ft-v1`): pré-registrado, em execução
+### Fine-tuning (`kronos-ft-v1`): a combinação foi aprovada
 
-- Treina só o preditor Kronos-small, com o tokenizer pré-treinado congelado (`scripts/kronos-finetune.py`).
-- Dados: BTCUSDT 1h de 2020-01 a 2024-10, tudo antes da janela de teste; 90/10 por tempo; lr 4e-5, batch 16, 2 épocas, semente 42; guarda o melhor na validação.
-- Avaliação: cache de 32 caminhos com o modelo ajustado (`npm run validate -- --strategy kronos-ft-job`, depois o script de cache e `--strategy kronos-ft`), julgado pelos mesmos dois critérios.
-- Se a perda de validação não melhorar a do modelo pré-treinado, nada é salvo e as duas tentativas ficam como não executadas.
-- Tentativas na família vol-kronos: 7 de 10 depois desta (v1, v2, combo, s32 ×2, ft ×2).
-- Custo: ≈ 3,7 h de treino + ≈ 3,4 h de cache nesta máquina de 4 CPUs.
+- Treino só do preditor Kronos-small, com o tokenizer pré-treinado congelado (`scripts/kronos-finetune.py`). Dados: BTCUSDT 1h de 2020-01 a 2024-10, tudo antes da janela de teste; 90/10 por tempo; lr 4e-5, batch 16, 2 épocas, semente 42. Regra registrada no commit fbd5a94, antes do treino.
+- Perda de validação: 2,436 (pré-treinado) → 2,275 (época 1, salva) → 2,288 (época 2, descartada).
+- Avaliação no cache de 32 caminhos do modelo ajustado, com os mesmos dois critérios:
 
-Se o fine-tuning também reprovar, a frente "Kronos prevê volatilidade melhor que um HAR" fica encerrada com este modelo e estes dados, e o que continua de pé é o forward da Fase 4.
+| Tentativa | Resultado | Referência | p DM | Veredito |
+| --- | --- | --- | --- | --- |
+| kronos-vol-ft (Kronos sozinho) | QLIKE −6,119 | HAR −8,289 | 1,000 | reprovada |
+| kronos-combo-ft (HAR + Kronos) | QLIKE −8,284 | HAR −8,228 | 0,0001 | **aprovada** |
+
+Leitura: sozinho, o Kronos continua pior que o HAR (as previsões dele ficam mal calibradas em nível). Mas a dispersão dos caminhos do modelo ajustado carrega informação que o histórico de volatilidade não tem: somada ao HAR, reduz o QLIKE de forma significativa. O coeficiente padronizado do Kronos na regressão é 0,26, contra 0,15 no modelo pré-treinado (que não passava, p = 0,58).
+
+Checagens informativas (não mudam o veredito; script de diagnóstico rodado uma vez):
+- p = 0,0001 sobrevive a Bonferroni para as tentativas da família (limite 0,05/7 ≈ 0,007).
+- As duas metades passam sozinhas (p 0,009 e 0,0004). O ganho é positivo nos quatro semestres; dois são significativos sozinhos.
+- Sem o 1% de pontos mais extremos, o ganho cai de 0,056 para 0,017 (p 0,009): parte relevante vem de poucos episódios.
+- Placebo com a coluna do Kronos deslocada no tempo: 100 decisões p 0,25; 300 decisões p 0,026 (ganho 7× menor); 600 decisões p 0,92. O teste DM é um pouco liberal aqui; o resultado real fica bem acima dos placebos.
+- Ressalva: a janela 2024-11 a 2026-11 já foi olhada por estudos anteriores. O modelo e o critério foram congelados antes, mas ainda é um único ativo.
+
+### Replicação fora da amostra (`kronos-ft-replica-v1`): pré-registrada, em execução
+
+- O mesmo modelo ajustado só com BTC, sem nenhum reajuste, aplicado a ETHUSDT e SOLUSDT na mesma janela, com o critério `kronos-combo-v1` sem mudança.
+- **Passa só se as duas moedas passarem.**
+- Duas tentativas (kronos-combo-ft-eth, kronos-combo-ft-sol): a família vol-kronos fica com 9 de 10.
+- Comandos: `--strategy kronos-replica-job`, o script de cache para cada job e `--strategy kronos-replica`. Custo ≈ 3 h de CPU por moeda.
+
+Se a replicação passar, o próximo passo é levar o HAR + Kronos ajustado para um forward congelado próprio, com início depois do registro (o forward da Fase 4 já começou e não muda). Se não passar, o resultado em BTC fica como achado isolado e não vira produto.

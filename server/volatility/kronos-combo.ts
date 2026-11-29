@@ -181,8 +181,9 @@ interface Variant {
   protocol: string;
   registeredAt: string;
   sampleCount: number;
-  strategies: readonly [string, string];
+  strategies: readonly string[];
   cacheTag: string;
+  symbol?: string;
   jobFile: string;
   modelId?: string;
   extra?: Record<string, unknown>;
@@ -215,13 +216,67 @@ const FT: Variant = {
   }
 };
 
+/**
+ * Out-of-sample replication of the only Kronos result that passed (kronos-combo-ft on BTCUSDT,
+ * p = 0.0001). Frozen before any ETH or SOL forecast from the fine-tuned model existed.
+ * The same fine-tuned predictor (trained on BTCUSDT only, nothing re-fit), the same 32-path recipe,
+ * the same frozen window, and the combination gate kronos-combo-v1 unchanged, on ETHUSDT and SOLUSDT.
+ * The replication passes only if BOTH symbols pass. The stand-alone gate is not re-run (it failed on BTC).
+ * Two trials in vol-kronos: kronos-combo-ft-eth, kronos-combo-ft-sol (family total 9 of 10).
+ */
+export const KRONOS_FT_REPLICA_PROTOCOL = Object.freeze({
+  id: 'kronos-ft-replica-v1',
+  registeredAt: '2026-11-29T02:45:00.000Z',
+  source: KRONOS_FT_PROTOCOL.id,
+  symbols: ['ETHUSDT', 'SOLUSDT'] as const,
+  sampleCount: KRONOS_FT_PROTOCOL.sampleCount,
+  gate: KRONOS_COMBO_PROTOCOL.id,
+  rule: 'as duas moedas precisam ser aprovadas'
+});
+
+function replicaVariant(symbol: 'ETHUSDT' | 'SOLUSDT'): Variant {
+  const short = symbol.slice(0, 3).toLowerCase();
+  return {
+    protocol: KRONOS_FT_REPLICA_PROTOCOL.id,
+    registeredAt: KRONOS_FT_REPLICA_PROTOCOL.registeredAt,
+    sampleCount: KRONOS_FT_REPLICA_PROTOCOL.sampleCount,
+    strategies: [`kronos-combo-ft-${short}`],
+    cacheTag: `ft1_${symbol}`,
+    symbol,
+    jobFile: join('data', 'research-cache', `kronos-ft-${short}-job.json`),
+    modelId: KRONOS_FT_PROTOCOL.modelDir,
+    extra: { source: KRONOS_FT_PROTOCOL.id, modelTrainedOn: 'BTCUSDT', rule: KRONOS_FT_REPLICA_PROTOCOL.rule }
+  };
+}
+
+export const REPLICA_SYMBOLS = KRONOS_FT_REPLICA_PROTOCOL.symbols;
+
+export function writeReplicaJobs(trialLog = 'reports/trial-log.jsonl'): string[] {
+  return REPLICA_SYMBOLS.map(symbol => {
+    const variant = replicaVariant(symbol);
+    registerVariant(variant, trialLog, null, false);
+    return writeJob(variant, {});
+  });
+}
+
+export function runKronosReplica(options: { root?: string; trialLog?: string } = {}): {
+  verdict: 'aprovada' | 'reprovada' | 'inconclusiva';
+  cells: { symbol: string; result: VariantResult }[];
+} {
+  const cells = REPLICA_SYMBOLS.map(symbol => ({ symbol, result: runVariant(replicaVariant(symbol), options) }));
+  const complete = cells.every(cell => cell.result.forecasts === cell.result.expected);
+  const verdicts = cells.map(cell => cell.result.combo.verdict);
+  const verdict = !complete || verdicts.includes('inconclusiva') ? 'inconclusiva' : verdicts.every(v => v === 'aprovada') ? 'aprovada' : 'reprovada';
+  return { verdict, cells };
+}
+
 function variantParams(variant: Variant, strategy: string): Record<string, unknown> {
   return {
     protocol: variant.protocol,
     registeredAt: variant.registeredAt,
     sampleCount: variant.sampleCount,
-    gate: strategy === variant.strategies[0] ? KRONOS_VOL_PROTOCOL.id : KRONOS_COMBO_PROTOCOL.id,
-    symbol: 'BTCUSDT',
+    gate: strategy.includes('combo') ? KRONOS_COMBO_PROTOCOL.id : KRONOS_VOL_PROTOCOL.id,
+    symbol: variant.symbol ?? 'BTCUSDT',
     horizon: KRONOS_VOL_PROTOCOL.horizonBars,
     ...(variant.extra ?? {})
   };
@@ -252,20 +307,21 @@ export function registerFtTrials(trialLog: string, points: number | null = null,
   registerVariant(FT, trialLog, points, measured);
 }
 
-function frozenKlines(root: string): KlineBar[] {
-  return readJsonl<KlineBar>(join(symbolDir(root, 'BTCUSDT'), 'klines-1h.jsonl'))
+function frozenKlines(root: string, symbol = 'BTCUSDT'): KlineBar[] {
+  return readJsonl<KlineBar>(join(symbolDir(root, symbol), 'klines-1h.jsonl'))
     .filter(bar => bar.openTime >= Date.parse(VOL_PROTOCOL.windowStart) && bar.openTime < Date.parse(VOL_PROTOCOL.windowEnd))
     .sort((a, b) => a.openTime - b.openTime);
 }
 
 function writeJob(variant: Variant, options: { root?: string; file?: string }): string {
   const root = options.root ?? futuresRoot();
-  const klines = frozenKlines(root);
+  const symbol = variant.symbol ?? 'BTCUSDT';
+  const klines = frozenKlines(root, symbol);
   const cache = kronosCacheFile(klines, variant.sampleCount, variant.cacheTag);
   const file = options.file ?? variant.jobFile;
   mkdirSync(join('data', 'research-cache'), { recursive: true });
   writeFileSync(file, JSON.stringify({
-    klinesFile: join(symbolDir(root, 'BTCUSDT'), 'klines-1h.jsonl'),
+    klinesFile: join(symbolDir(root, symbol), 'klines-1h.jsonl'),
     windowStartMs: Date.parse(VOL_PROTOCOL.windowStart),
     windowEndMs: Date.parse(VOL_PROTOCOL.windowEnd),
     openTimes: kronosDecisionIndexes(klines).map(index => klines[index].openTime),
@@ -299,8 +355,9 @@ function runVariant(variant: Variant, options: { root?: string; trialLog?: strin
   const trialLog = options.trialLog ?? 'reports/trial-log.jsonl';
   registerVariant(variant, trialLog, null, false);
   const root = options.root ?? futuresRoot();
-  const klines = frozenKlines(root);
-  const funding = readJsonl<FundingPrint>(join(symbolDir(root, 'BTCUSDT'), 'funding.jsonl'));
+  const symbol = variant.symbol ?? 'BTCUSDT';
+  const klines = frozenKlines(root, symbol);
+  const funding = readJsonl<FundingPrint>(join(symbolDir(root, symbol), 'funding.jsonl'));
   const file = kronosCacheFile(klines, variant.sampleCount, variant.cacheTag);
   const cache = loadForecastCache(file.path, file.sha);
   const indexes = kronosDecisionIndexes(klines);
