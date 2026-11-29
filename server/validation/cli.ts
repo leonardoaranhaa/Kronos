@@ -26,6 +26,10 @@ import { aranhaStrategies, crawlerStrategies } from './series';
 import { readTrials, trialCount, trialId, upsertTrial, TrialEntry } from './trials';
 import { runFuturesValidation } from '../futures/validate';
 import { runKronosVolValidation } from '../volatility/kronos-vol';
+import { runVolTarget } from '../volatility/targeting';
+import { importForward } from '../volatility/forward-import';
+import { registerFtTrials, runKronosCombo, runKronosFt, runKronosReplica, runKronosS32, writeFtJob, writeReplicaJobs, writeS32Job } from '../volatility/kronos-combo';
+import { futuresRoot as volTargetRoot } from '../futures/paths';
 import { runVolatilityValidation } from '../volatility/validate';
 
 loadEnvFile();
@@ -149,6 +153,52 @@ async function main(): Promise<void> {
     const block = report.volatility;
     console.log(block ? `${block.skillVerdict} / ${block.filterVerdict}` : 'sem bloco de volatilidade');
     console.log(block?.headline ?? '');
+    return;
+  }
+  if (named === 'kronos-s32-job') {
+    console.log(writeS32Job());
+    return;
+  }
+  if (named === 'kronos-s32' || named === 'kronos-ft') {
+    const result = named === 'kronos-s32' ? runKronosS32() : runKronosFt();
+    const tag = named === 'kronos-s32' ? 's32' : 'ft';
+    console.log(`previsões no cache: ${result.forecasts}/${result.expected}`);
+    console.log(`kronos-vol-${tag}: ${result.skill.verdict}. ${result.skill.sentence}`);
+    console.log(`kronos-combo-${tag}: ${result.combo.verdict}. ${result.combo.sentence}`);
+    return;
+  }
+  if (named === 'kronos-replica-job') {
+    for (const file of writeReplicaJobs()) console.log(file);
+    return;
+  }
+  if (named === 'kronos-replica') {
+    const result = runKronosReplica();
+    for (const cell of result.cells) {
+      console.log(`${cell.symbol}: previsões ${cell.result.forecasts}/${cell.result.expected}; ${cell.result.combo.verdict}. ${cell.result.combo.sentence}`);
+    }
+    console.log(`replicação: ${result.verdict} (as duas moedas precisam ser aprovadas)`);
+    return;
+  }
+  if (named === 'kronos-ft-job') {
+    registerFtTrials('reports/trial-log.jsonl');
+    console.log(writeFtJob());
+    return;
+  }
+  if (named === 'kronos-combo') {
+    const result = runKronosCombo();
+    console.log(`${result.verdict}. ${result.sentence}`);
+    return;
+  }
+  if (named === 'vol-target-import') {
+    const rows = await importForward({ root: volTargetRoot(), onProgress: message => console.log(`[forward] ${message}`) });
+    for (const row of rows) console.log(`${row.symbol}: candles até ${row.lastKline ?? 'n/d'}, funding até ${row.lastFunding ?? 'n/d'}`);
+    return;
+  }
+  if (named === 'vol-target') {
+    const result = runVolTarget({ root: volTargetRoot(), report: readValidationReport() });
+    console.log(`retrospectivo (não decide): ${result.retrospective.verdict}`);
+    console.log(`forward: ${result.forward.verdict}`);
+    for (const cell of result.retrospective.cells) console.log(`  ${cell.symbol} ${cell.horizonHours}h: ${cell.verdict}. ${cell.reason}`);
     return;
   }
   if (named === 'kronos-vol') {
