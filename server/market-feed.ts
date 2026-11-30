@@ -4,6 +4,8 @@ import { CanonicalCandle } from '../shared/types';
 import { auditCandleSeries, validateCanonicalCandle } from './candle-validation';
 
 type FeedMode = 'replay' | 'binance';
+type SocketLike = EventEmitter & { close(): void };
+type SocketFactory = (url: string) => SocketLike;
 type BinanceKlineMessage = {
   e?: string; s?: string;
   k?: { t: number; T: number; s: string; i: string; o: string; h: string; l: string; c: string; v: string; q?: string; x: boolean };
@@ -38,18 +40,21 @@ export class MarketFeed extends EventEmitter {
   private readonly symbol: string;
   private readonly interval: string;
   private readonly wsBaseUrl: string;
-  private socket: WebSocket | null = null;
+  private readonly socketFactory: SocketFactory;
+  private socket: SocketLike | null = null;
   private timer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectAttempt = 0;
+  private socketGeneration = 0;
   private stopped = true;
   private status = 'stopped';
   private replayCandles: CanonicalCandle[] = [];
   private replayIndex = 0;
 
-  constructor(mode: FeedMode = 'binance') {
+  constructor(mode: FeedMode = 'binance', socketFactory: SocketFactory = url => new WebSocket(url)) {
     super();
     this.mode = mode;
+    this.socketFactory = socketFactory;
     this.symbol = (process.env.SYMBOL || 'BTCUSDT').toUpperCase();
     this.interval = process.env.TIMEFRAME || '5m';
     this.wsBaseUrl = (process.env.BINANCE_WS_BASE_URL || 'wss://data-stream.binance.vision/ws').replace(/\/$/, '');
@@ -67,6 +72,7 @@ export class MarketFeed extends EventEmitter {
   public getStatus(): string { return this.status; }
 
   public start(): void {
+    if (!this.stopped) return;
     this.stopped = false;
     if (this.mode === 'replay') {
       if (this.replayCandles.length === 0) {
@@ -97,18 +103,25 @@ export class MarketFeed extends EventEmitter {
   }
 
   private connectBinance(): void {
-    if (this.stopped) return;
+    if (this.stopped || this.socket) return;
     this.status = 'connecting';
     this.emit('status', { status: this.status, source: 'binance' });
     const stream = `${this.symbol.toLowerCase()}@kline_${this.interval}`;
-    this.socket = new WebSocket(`${this.wsBaseUrl}/${stream}`);
-    this.socket.on('open', () => {
+    const socket = this.socketFactory(`${this.wsBaseUrl}/${stream}`);
+    const generation = ++this.socketGeneration;
+    this.socket = socket;
+    const isCurrentSocket = () => !this.stopped &&
+      this.socket === socket && this.socketGeneration === generation;
+
+    socket.on('open', () => {
+      if (!isCurrentSocket()) return;
       this.reconnectAttempt = 0;
       this.status = 'connected';
       this.emit('heartbeat', { at: Date.now() });
       this.emit('status', { status: this.status, source: 'binance', symbol: this.symbol, interval: this.interval });
     });
-    this.socket.on('message', raw => {
+    socket.on('message', raw => {
+      if (!isCurrentSocket()) return;
       this.emit('heartbeat', { at: Date.now() });
       try {
         const candle = parseBinanceKline(JSON.parse(raw.toString()));
@@ -123,30 +136,35 @@ export class MarketFeed extends EventEmitter {
         this.emit('feed-error', { message: 'Could not parse Binance stream message', error: String(error) });
       }
     });
-    this.socket.on('error', error => this.emit('feed-error', { message: 'Binance WebSocket error', error: error.message }));
-    this.socket.on('close', () => {
+    socket.on('error', error => {
+      if (!isCurrentSocket()) return;
+      this.emit('feed-error', { message: 'Binance WebSocket error', error: error.message });
+    });
+    socket.on('close', () => {
+      if (!isCurrentSocket()) return;
       this.socket = null;
-      if (this.stopped) return;
       this.status = 'reconnecting';
       this.emit('status', { status: this.status, source: 'binance' });
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
       const delay = Math.min(30_000, 1_000 * (2 ** this.reconnectAttempt));
       this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 5);
-      this.reconnectTimer = setTimeout(() => this.connectBinance(), delay);
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
+        this.connectBinance();
+      }, delay);
     });
   }
 
   public stop(): void {
     this.stopped = true;
+    this.socketGeneration += 1;
     if (this.timer) clearInterval(this.timer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.timer = null;
     this.reconnectTimer = null;
-    if (this.socket) {
-      const socket = this.socket;
-      this.socket = null;
-      socket.removeAllListeners('close');
-      socket.close();
-    }
+    const socket = this.socket;
+    this.socket = null;
+    if (socket) socket.close();
     this.status = 'stopped';
     this.emit('status', { status: this.status });
   }
