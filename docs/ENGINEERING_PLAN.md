@@ -64,7 +64,8 @@ The measured backtest, when present, is `reports/backtest-latest.md`. Those numb
 - [x] Deterministic chronological replay from validated historical snapshots; random replay removed.
 - [x] Startup loading of a validated historical snapshot.
 - [x] Offline unit tests for Binance row normalization, pagination cursor safety and snapshot hashes (CI passed; 6/6).
-- [ ] Runtime test against the live public stream and a historical import.\n- [x] Ignore stale WebSocket events after stop/restart and prevent duplicate starts (offline regression tests added; runtime network test remains pending).
+- [ ] Runtime test against the live public stream and a historical import.
+- [x] Ignore stale WebSocket events after stop/restart and prevent duplicate starts (offline regression tests added; runtime network test remains pending).
 
 ### P2 — Official Kronos integration
 - [x] Pin official source revision.
@@ -90,7 +91,8 @@ The measured backtest, when present, is `reports/backtest-latest.md`. Those numb
 - [x] Return HTTP 503 / `degraded` when feed or official model is not ready.
 - [x] Emit data-quality warnings for invalid, duplicate or out-of-order candles.
 - [ ] Persist forecasts and later observed outcomes.
-- [ ] Add structured logs, graceful recovery and latency metrics.\n- [x] Guard WebSocket lifecycle by socket identity/generation and make start idempotent.
+- [ ] Add structured logs, graceful recovery and latency metrics.
+- [x] Guard WebSocket lifecycle by socket identity/generation and make start idempotent.
 
 ### P6 — Release hardening
 - [x] Add offline GitHub Actions CI for candle, feed, importer, replay, health, build and syntax checks (passed on commit `9baf3a5`; PR run #16).
