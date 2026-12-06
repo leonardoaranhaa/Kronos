@@ -45,6 +45,7 @@
     "research:m3": "tsx server/research-m3-cli.ts"
   },
   "dependencies": {
+    "binance": "^3.6.15",
     "cors": "^2.8.5",
     "express": "^4.19.2",
     "lightweight-charts": "^4.2.1",
