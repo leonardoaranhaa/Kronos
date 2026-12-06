@@ -300,6 +300,60 @@ test('the live collector stores public prints and records a closed liquidation e
   collector.stop();
 });
 
+test('the live collector subscribes through the binance client and records websocket trades and liquidations', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'futures-live-ws-'));
+  const listeners = new Map<string, Array<(data?: unknown) => void>>();
+  const fake = {
+    subscribed: [] as string[],
+    subscribedKey: '' as string,
+    closed: false,
+    on(event: string, listener: (data?: unknown) => void) {
+      const list = listeners.get(event) ?? [];
+      list.push(listener);
+      listeners.set(event, list);
+    },
+    async subscribe(topics: string[], wsKey: 'usdm') {
+      this.subscribed = topics;
+      this.subscribedKey = wsKey;
+    },
+    closeAll() {
+      this.closed = true;
+    },
+    emit(event: string, data?: unknown) {
+      for (const listener of listeners.get(event) ?? []) listener(data);
+    }
+  };
+  const collector = new FuturesLiveCollector({
+    enabled: true,
+    symbols: ['BTCUSDT'],
+    restBase: 'https://fapi.binance.com',
+    wsBase: '',
+    refreshMs: 60_000,
+    root
+  }, {
+    fetchImpl: async () => new Response('{}', { status: 200 }),
+    wsClientFactory: () => fake
+  });
+  collector.start();
+  assert.deepEqual(fake.subscribed, ['btcusdt@aggTrade', 'btcusdt@forceOrder']);
+  assert.equal(fake.subscribedKey, 'usdm');
+  fake.emit('open');
+  assert.equal(collector.status().websocket, 'conectado');
+  fake.emit('aggTrade', { e: 'aggTrade', E: 1_700_000_000_000, s: 'BTCUSDT', a: 11, p: '100', q: '0.5', T: 1_700_000_000_000, m: false });
+  assert.equal(collector.status().tradesSeen.BTCUSDT, 1);
+  fake.emit('forceOrder', { e: 'forceOrder', o: { s: 'BTCUSDT', S: 'SELL', z: '0.2', ap: '100', T: 1_700_000_000_001 } });
+  assert.equal(collector.status().liquidationsSeen, 1);
+  const liquidations = readJsonl<{ symbol: string; side: string }>(join(root, 'live', 'BTCUSDT', 'liquidations.jsonl'));
+  assert.equal(liquidations.length, 1);
+  assert.equal(liquidations[0].side, 'SELL');
+  fake.emit('reconnecting');
+  assert.equal(collector.status().websocket, 'reconectando');
+  fake.emit('reconnected');
+  assert.equal(collector.status().websocket, 'conectado');
+  collector.stop();
+  assert.equal(fake.closed, true);
+});
+
 test('futures routes are GET and the legacy execution module stays out of the server', () => {
   const source = readFileSync(new URL('../server/index.ts', import.meta.url), 'utf8');
   assert.match(source, /app\.get\('\/api\/futures\/overlay'/);

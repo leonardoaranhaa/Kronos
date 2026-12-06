@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import WebSocket from 'ws';
+import { WebsocketClient } from 'binance';
 import { addAggTrade, bookOrderFlowImbalance, emptyFlow, type TopOfBook, type TradeFlow } from './flow';
 import { parseAggTradeRest, parseForceOrder, type AggTrade, type ForceOrder } from './parse';
 import { FUTURES_PROTOCOL } from './protocol';
@@ -10,6 +10,12 @@ export interface FuturesLiveConfig {
   enabled: boolean;
   symbols: string[];
   restBase: string;
+  /**
+   * Legado, mantido por compatibilidade. O caminho ao vivo agora usa o
+   * WebsocketClient do pacote `binance`, que roteia os tópicos de mercado
+   * (aggTrade, forceOrder) sozinho para wss://fstream.binance.com/market —
+   * este campo não escolhe mais a rota.
+   */
   wsBase: string;
   refreshMs: number;
   root: string;
@@ -29,9 +35,36 @@ export interface FuturesLiveStatus {
   errors: string[];
 }
 
-interface SocketLike {
-  on(event: 'message' | 'open' | 'close' | 'error', listener: (data?: unknown) => void): void;
-  close(): void;
+/**
+ * Subconjunto do WebsocketClient do pacote `binance` usado pelo coletor.
+ * O SDK emite os eventos de mercado por tipo ('aggTrade', 'forceOrder'),
+ * já com o payload cru quando beautify é false, cuida do heartbeat e
+ * reconecta/resubscreve sozinho. Streams públicos: sem chave, sem ordem.
+ */
+/**
+ * Adapta o WebsocketClient real à interface usada pelo coletor. O mapa de
+ * eventos tipado do SDK só lista eventos genéricos ('message', 'open',
+ * 'close'...); os eventos de mercado ('aggTrade', 'forceOrder') são
+ * emitidos em runtime com o tipo do evento, por isso o cast aqui.
+ */
+function adaptBinanceClient(client: WebsocketClient): BinanceWsClientLike {
+  // O `on` precisa do `this` do cliente (EventEmitter usa this._events),
+  // por isso o bind — sem ele, registrar listeners quebra em runtime.
+  const on = (client.on as unknown as (event: string, listener: (data?: unknown) => void) => void).bind(client);
+  return {
+    on: (event, listener) => { on(event, listener); },
+    subscribe: (topics, wsKey) => client.subscribe(topics, wsKey),
+    closeAll: (force) => { client.closeAll(force); }
+  };
+}
+
+interface BinanceWsClientLike {
+  on(
+    event: 'aggTrade' | 'forceOrder' | 'message' | 'open' | 'reconnecting' | 'reconnected' | 'close' | 'exception',
+    listener: (data?: unknown) => void
+  ): void;
+  subscribe(topics: string[], wsKey: 'usdm'): Promise<unknown>;
+  closeAll(force?: boolean): void;
 }
 
 export function readFuturesLiveConfig(env: NodeJS.ProcessEnv = process.env): FuturesLiveConfig {
@@ -85,10 +118,10 @@ function firstObject(payload: unknown): Record<string, unknown> | null {
 export class FuturesLiveCollector {
   private readonly config: FuturesLiveConfig;
   private readonly fetchImpl: typeof fetch;
-  private readonly socketFactory: (url: string) => SocketLike;
+  private readonly wsClientFactory: () => BinanceWsClientLike;
   private timer: NodeJS.Timeout | null = null;
-  private socket: SocketLike | null = null;
-  private socketOpen = false;
+  private wsClient: BinanceWsClientLike | null = null;
+  private clientOpen = false;
   private running = false;
   private readonly seen = new Set<string>();
   private readonly tradesSeen: Record<string, number> = {};
@@ -105,17 +138,18 @@ export class FuturesLiveCollector {
 
   constructor(
     config: FuturesLiveConfig = readFuturesLiveConfig(),
-    deps: { fetchImpl?: typeof fetch; socketFactory?: (url: string) => SocketLike } = {}
+    deps: { fetchImpl?: typeof fetch; wsClientFactory?: () => BinanceWsClientLike } = {}
   ) {
     this.config = config;
     this.fetchImpl = deps.fetchImpl ?? fetch;
-    this.socketFactory = deps.socketFactory ?? (url => new WebSocket(url) as unknown as SocketLike);
+    // Sem chave: só streams públicos de mercado, sem ordem real.
+    this.wsClientFactory = deps.wsClientFactory ?? (() => adaptBinanceClient(new WebsocketClient({ beautify: false })));
   }
 
   start(): void {
     if (!this.config.enabled || this.timer) return;
     this.startedAt = new Date().toISOString();
-    this.openSocket();
+    this.openClient();
     void this.cycle();
     this.timer = setInterval(() => { void this.cycle(); }, this.config.refreshMs);
     this.timer.unref?.();
@@ -125,9 +159,13 @@ export class FuturesLiveCollector {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.flushFlows();
-    this.socketOpen = false;
-    this.socket?.close();
-    this.socket = null;
+    this.clientOpen = false;
+    try {
+      this.wsClient?.closeAll();
+    } catch (error) {
+      this.noteError(error instanceof Error ? error.message : String(error));
+    }
+    this.wsClient = null;
   }
 
   status(): FuturesLiveStatus {
@@ -161,35 +199,52 @@ export class FuturesLiveCollector {
     }
   }
 
-  private openSocket(): void {
-    if (!this.config.wsBase || this.config.symbols.length === 0) {
+  private openClient(): void {
+    if (this.config.symbols.length === 0) {
       this.websocket = 'sem endereço';
       return;
     }
-    const streams = this.config.symbols.flatMap(symbol => {
+    // Assinatura por símbolo, válida na rota /market (docs da Binance):
+    // {symbol}@aggTrade e {symbol}@forceOrder. O SDK escolhe a rota
+    // /market/stream sozinho, manda heartbeat e reconecta/resubscreve.
+    const topics = this.config.symbols.flatMap(symbol => {
       const lower = symbol.toLowerCase();
       return [`${lower}@aggTrade`, `${lower}@forceOrder`];
-    }).join('/');
-    const url = `${this.config.wsBase.replace(/\/ws$/, '')}/stream?streams=${streams}`;
+    });
     try {
-      const socket = this.socketFactory(url);
-      this.socket = socket;
+      const client = this.wsClientFactory();
+      this.wsClient = client;
       this.websocket = 'conectando';
-      socket.on('open', () => {
-        this.socketOpen = true;
+      client.on('open', () => {
+        this.clientOpen = true;
         this.websocket = 'conectado';
       });
-      socket.on('close', () => {
-        this.socketOpen = false;
+      client.on('reconnecting', () => {
+        this.clientOpen = false;
+        this.websocket = 'reconectando';
+      });
+      client.on('reconnected', () => {
+        this.clientOpen = true;
+        this.websocket = 'conectado';
+      });
+      client.on('close', () => {
+        this.clientOpen = false;
         this.websocket = 'fechado';
       });
-      socket.on('error', () => {
-        this.socketOpen = false;
+      client.on('exception', () => {
+        this.clientOpen = false;
         this.websocket = 'erro';
         this.noteError('websocket de futuros público sem conexão');
       });
-      socket.on('message', data => {
-        this.onSocketMessage(typeof data === 'string' ? data : String(data));
+      // O SDK emite cada evento de mercado pelo seu tipo, com o payload
+      // cru (beautify: false). 'message' fica como rede de segurança
+      // para mensagens que o SDK não reconhece.
+      client.on('aggTrade', data => { this.onWsEvent(data, 'aggTrade'); });
+      client.on('forceOrder', data => { this.onWsEvent(data, 'forceOrder'); });
+      client.on('message', data => { this.onWsEvent(data); });
+      void client.subscribe(topics, 'usdm').catch(error => {
+        this.websocket = 'erro';
+        this.noteError(error instanceof Error ? error.message : String(error));
       });
     } catch (error) {
       this.websocket = 'erro';
@@ -197,24 +252,42 @@ export class FuturesLiveCollector {
     }
   }
 
-  private onSocketMessage(raw: string): void {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return;
+  /**
+   * Normaliza um evento do WebsocketClient (objeto já parseado, envelope
+   * {stream, data} de stream combinado, ou string JSON) para os parsers
+   * existentes. O símbolo vem do stream ou do campo `s` do evento.
+   */
+  private onWsEvent(raw: unknown, eventType?: string): void {
+    let payload: unknown = raw;
+    if (typeof raw === 'string') {
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        return;
+      }
     }
-    const envelope = parsed && typeof parsed === 'object' ? parsed as { data?: unknown; stream?: string } : null;
-    const data = envelope?.data ?? parsed;
-    const stream = envelope?.stream ?? '';
-    if (stream.endsWith('@forceOrder') || (data && typeof data === 'object' && (data as { e?: string }).e === 'forceOrder')) {
-      const order = parseForceOrder(data);
+    let stream = '';
+    if (payload && typeof payload === 'object') {
+      const envelope = payload as { stream?: unknown; data?: unknown };
+      if (typeof envelope.stream === 'string' && envelope.data !== undefined) {
+        stream = envelope.stream;
+        payload = envelope.data;
+      }
+    }
+    const event = payload && typeof payload === 'object' ? payload as { e?: unknown; s?: unknown } : null;
+    const type = eventType
+      ?? (typeof event?.e === 'string' ? event.e : undefined)
+      ?? stream.split('@')[1]
+      ?? '';
+    if (type === 'forceOrder' || event?.e === 'forceOrder' || stream.endsWith('@forceOrder')) {
+      const order = parseForceOrder(payload);
       if (order) this.rememberLiquidation(order);
       return;
     }
-    const trades = parseAggTradeRest(Array.isArray(data) ? data : [data]);
+    const trades = parseAggTradeRest(Array.isArray(payload) ? payload : [payload]);
     for (const trade of trades) {
-      const symbol = stream.split('@')[0]?.toUpperCase();
+      const symbol = stream.split('@')[0]?.toUpperCase()
+        || (typeof event?.s === 'string' ? event.s.toUpperCase() : '');
       if (symbol) this.rememberTrade(symbol, trade);
     }
   }
