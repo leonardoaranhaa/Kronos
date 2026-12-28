@@ -13,6 +13,11 @@ const INTERVAL_MS: Record<string, number> = {
   '1w': 604_800_000
 };
 
+function intervalAlignmentOffset(interval: string): number {
+  // Binance weekly candles open on Monday 00:00 UTC.
+  return interval === '1w' ? 345_600_000 : 0;
+}
+
 export function intervalToMilliseconds(interval: string): number | null {
   return INTERVAL_MS[interval] ?? null;
 }
@@ -43,7 +48,7 @@ export function validateCanonicalCandle(candle: CanonicalCandle): CandleValidati
   }
   if (candle.closeTime <= candle.openTime) errors.push('closeTime must be later than openTime');
   if (intervalMs !== null) {
-    const alignmentOffset = candle.interval === '1w' ? 345_600_000 : 0;
+    const alignmentOffset = intervalAlignmentOffset(candle.interval);
     if ((candle.openTime - alignmentOffset) % intervalMs !== 0) {
       errors.push('openTime is not aligned to the interval boundary');
     }
@@ -66,6 +71,96 @@ export function validateCanonicalCandle(candle: CanonicalCandle): CandleValidati
     errors.push('source must be historical, websocket or replay');
   }
   return { valid: errors.length === 0, errors };
+}
+
+export interface CandleCoverageResult {
+  valid: boolean;
+  errors: string[];
+  requestedStartTime: number;
+  requestedEndTime: number;
+  effectiveEndTime: number;
+  firstExpectedOpenTime: number | null;
+  lastExpectedOpenTime: number | null;
+  expectedCount: number;
+  receivedCount: number;
+  missingOpenTimes: number[];
+  unexpectedOpenTimes: number[];
+}
+
+/**
+ * Verifies coverage of the completed candles in [requestedStartTime, requestedEndTime).
+ * The asOfTime boundary excludes candles that were not yet closed at the audit time.
+ */
+export function auditCandleCoverage(
+  candles: CanonicalCandle[],
+  requestedStartTime: number,
+  requestedEndTime: number,
+  interval: string,
+  asOfTime: number
+): CandleCoverageResult {
+  const errors: string[] = [];
+  const intervalMs = intervalToMilliseconds(interval);
+  if (intervalMs === null) errors.push(`unsupported interval: ${interval}`);
+  if (![requestedStartTime, requestedEndTime, asOfTime].every(Number.isFinite)) {
+    errors.push('coverage timestamps must be finite Unix milliseconds');
+  }
+  if (requestedStartTime < 0 || requestedEndTime <= requestedStartTime || asOfTime < 0) {
+    errors.push('coverage range must be non-negative and requestedStartTime must be before requestedEndTime');
+  }
+  if (errors.length > 0 || intervalMs === null) {
+    return {
+      valid: false, errors, requestedStartTime, requestedEndTime,
+      effectiveEndTime: Math.min(requestedEndTime, asOfTime),
+      firstExpectedOpenTime: null, lastExpectedOpenTime: null,
+      expectedCount: 0, receivedCount: candles.length,
+      missingOpenTimes: [], unexpectedOpenTimes: []
+    };
+  }
+
+  const effectiveEndTime = Math.min(requestedEndTime, asOfTime);
+  const offset = intervalAlignmentOffset(interval);
+  const firstExpectedOpenTime =
+    offset + Math.ceil((requestedStartTime - offset) / intervalMs) * intervalMs;
+  const lastExpectedOpenTime =
+    offset + Math.floor((effectiveEndTime - intervalMs - offset) / intervalMs) * intervalMs;
+  const expectedCount = lastExpectedOpenTime < firstExpectedOpenTime
+    ? 0
+    : Math.floor((lastExpectedOpenTime - firstExpectedOpenTime) / intervalMs) + 1;
+
+  const received = new Set(candles.map(candle => candle.openTime));
+  const missingOpenTimes: number[] = [];
+  for (let openTime = firstExpectedOpenTime;
+       expectedCount > 0 && openTime <= lastExpectedOpenTime;
+       openTime += intervalMs) {
+    if (!received.has(openTime)) missingOpenTimes.push(openTime);
+  }
+
+  const expected = new Set<number>();
+  for (let openTime = firstExpectedOpenTime;
+       expectedCount > 0 && openTime <= lastExpectedOpenTime;
+       openTime += intervalMs) {
+    expected.add(openTime);
+  }
+  const unexpectedOpenTimes = [...received]
+    .filter(openTime => !expected.has(openTime))
+    .sort((a, b) => a - b);
+
+  if (missingOpenTimes.length > 0) errors.push('requested range is missing completed candle intervals');
+  if (unexpectedOpenTimes.length > 0) errors.push('series contains candles outside the requested completed range');
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    requestedStartTime,
+    requestedEndTime,
+    effectiveEndTime,
+    firstExpectedOpenTime: expectedCount > 0 ? firstExpectedOpenTime : null,
+    lastExpectedOpenTime: expectedCount > 0 ? lastExpectedOpenTime : null,
+    expectedCount,
+    receivedCount: candles.length,
+    missingOpenTimes,
+    unexpectedOpenTimes
+  };
 }
 
 /** Audits a complete series without silently repairing, deduplicating or discarding input. */

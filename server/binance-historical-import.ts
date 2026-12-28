@@ -2,7 +2,7 @@ import { loadEnvFile } from './load-env';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CanonicalCandle } from '../shared/types';
-import { auditCandleSeries, intervalToMilliseconds } from './candle-validation';
+import { auditCandleCoverage, auditCandleSeries, intervalToMilliseconds } from './candle-validation';
 import { getNextBinanceCursor, normalizeBinanceKlineRow, sha256Content } from './binance-import-core';
 
 loadEnvFile();
@@ -79,6 +79,12 @@ async function main() {
 
   candles.sort((a, b) => a.openTime - b.openTime);
   const quality = auditCandleSeries(candles);
+  const coverage = auditCandleCoverage(candles, startTime, endTime, interval, now);
+  const combinedQuality = {
+    ...quality,
+    valid: quality.valid && coverage.valid,
+    errors: [...quality.errors, ...coverage.errors]
+  };
   const createdAt = new Date().toISOString().replace(/[:.]/g, '-');
   const stem = `${symbol}_${interval}_${startTime}_${endTime}_${createdAt}`;
   const rawDir = join('data', 'raw');
@@ -109,13 +115,14 @@ async function main() {
     normalizedPath,
     rawSha256,
     normalizedSha256,
-    quality
+    quality: combinedQuality,
+    coverage
   };
   const manifestPath = join(manifestDir, `${stem}.manifest.json`);
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
 
   console.log(JSON.stringify({ ...manifest, manifestPath }, null, 2));
-  if (!quality.valid) {
+  if (!combinedQuality.valid) {
     console.error('Dataset was saved, but the quality audit failed. Do not load it into the model until gaps/duplicates are resolved.');
     process.exitCode = 2;
   }
