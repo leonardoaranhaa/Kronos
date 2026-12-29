@@ -79,7 +79,8 @@ async function main() {
 
   candles.sort((a, b) => a.openTime - b.openTime);
   const quality = auditCandleSeries(candles);
-  const coverage = auditCandleCoverage(candles, startTime, endTime, interval, now);
+  // Binance endTime is inclusive; auditCandleCoverage expects a half-open range.
+  const coverage = auditCandleCoverage(candles, startTime, endTime + 1, interval, now);
   const combinedQuality = {
     ...quality,
     valid: quality.valid && coverage.valid,
