@@ -103,3 +103,42 @@ test('coverage rejects candles outside the requested completed range', () => {
   assert.equal(result.valid, false);
   assert.deepEqual(result.unexpectedOpenTimes, [intervalMs * 2]);
 });
+
+
+test('coverage honors the inclusive Binance endTime boundary after conversion to half-open range', () => {
+  const inclusiveEndTime = intervalMs * 3 - 1;
+  const result = auditCandleCoverage(
+    [candle(0), candle(intervalMs), candle(intervalMs * 2)],
+    0, inclusiveEndTime + 1, '1m', inclusiveEndTime + 1
+  );
+  assert.equal(result.valid, true);
+  assert.equal(result.expectedCount, 3);
+  assert.equal(result.lastExpectedOpenTime, intervalMs * 2);
+});
+
+test('coverage rounds an unaligned start forward to the first candle open inside the range', () => {
+  const result = auditCandleCoverage(
+    [candle(intervalMs)],
+    30_000, intervalMs * 2, '1m', intervalMs * 2
+  );
+  assert.equal(result.valid, true);
+  assert.equal(result.expectedCount, 1);
+  assert.equal(result.firstExpectedOpenTime, intervalMs);
+});
+
+test('coverage aligns weekly candles to Monday 00:00 UTC', () => {
+  const weekMs = 7 * 24 * 60 * 60 * 1000;
+  const mondayOffset = 4 * 24 * 60 * 60 * 1000;
+  const weeklyCandle = (openTime: number): CanonicalCandle => ({
+    venue: 'binance', symbol: 'BTCUSDT', interval: '1w',
+    openTime, closeTime: openTime + weekMs - 1,
+    open: 100, high: 105, low: 98, close: 102, volume: 1.25,
+    source: 'historical', ingestedAt: openTime + weekMs
+  });
+  const result = auditCandleCoverage(
+    [weeklyCandle(mondayOffset), weeklyCandle(mondayOffset + weekMs)],
+    mondayOffset, mondayOffset + 2 * weekMs, '1w', mondayOffset + 2 * weekMs
+  );
+  assert.equal(result.valid, true);
+  assert.equal(result.expectedCount, 2);
+});
