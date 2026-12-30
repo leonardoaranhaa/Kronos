@@ -1,0 +1,53 @@
+name: KRONOS M1 candle integrity
+
+on:
+  push:
+    branches:
+      - engineering/kronos-m1-data-integrity
+    paths:
+      - "server/candle-validation.ts"
+      - "server/binance-historical-import.ts"
+      - "server/binance-import-core.ts"
+      - "shared/types.ts"
+      - "tests/candle-validation.test.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/kronos-m1-validation.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "server/candle-validation.ts"
+      - "server/binance-historical-import.ts"
+      - "server/binance-import-core.ts"
+      - "shared/types.ts"
+      - "tests/candle-validation.test.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/kronos-m1-validation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kronos-m1-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candle-integrity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run candle integrity tests
+        run: npm run test:candles
+      - name: Type-check and build
+        run: npm run build
