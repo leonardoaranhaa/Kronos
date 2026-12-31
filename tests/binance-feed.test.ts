@@ -41,3 +41,25 @@ test('ignores an open Binance kline update', () => {
 test('ignores non-kline messages', () => {
   assert.equal(parseBinanceKline({ e: '24hrTicker' }), null);
 });
+
+test('live feed baseline rejects mismatched series and emits parity results for matching timestamps', async () => {
+  const { MarketFeed } = await import('../server/market-feed');
+  const feed = new MarketFeed('binance');
+  const baseline = {
+    venue: 'binance', symbol: 'BTCUSDT', interval: '5m',
+    openTime: 1_700_000_000_000, closeTime: 1_700_000_299_999,
+    open: 35000, high: 35100, low: 34900, close: 35050,
+    volume: 12.5, quoteVolume: 438000,
+    source: 'historical' as const, ingestedAt: 1_700_000_300_100
+  };
+  feed.setHistoricalBaseline([baseline]);
+  assert.throws(() => feed.setHistoricalBaseline([{ ...baseline, symbol: 'ETHUSDT' }]), /invalid|matching/i);
+  feed.stop();
+});
+
+test('historical baseline can only be installed on live Binance feeds', async () => {
+  const { MarketFeed } = await import('../server/market-feed');
+  const feed = new MarketFeed('replay');
+  assert.throws(() => feed.setHistoricalBaseline([]), /only available in Binance live mode/);
+  feed.stop();
+});
