@@ -10,6 +10,7 @@ on:
       - "server/snapshot-verification.ts"
       - "server/binance-historical-import.ts"
       - "server/market-feed.ts"
+      - "server/index.ts"
       - "server/binance-import-core.ts"
       - "shared/types.ts"
       - "tests/candle-validation.test.ts"
