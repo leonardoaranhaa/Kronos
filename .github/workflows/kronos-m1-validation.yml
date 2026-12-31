@@ -6,10 +6,14 @@ on:
       - engineering/kronos-m1-data-integrity
     paths:
       - "server/candle-validation.ts"
+      - "server/candle-reconciliation.ts"
       - "server/binance-historical-import.ts"
       - "server/binance-import-core.ts"
       - "shared/types.ts"
       - "tests/candle-validation.test.ts"
+      - "tests/candle-reconciliation.test.ts"
+      - "tests/binance-import.test.ts"
+      - "tests/gap-backfill.test.ts"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/kronos-m1-validation.yml"
@@ -48,6 +52,6 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
       - name: Run candle integrity tests
-        run: npm run test:candles
+        run: npm run test:candles && npm run test:reconciliation && npm run test:import
       - name: Type-check and build
         run: npm run build
