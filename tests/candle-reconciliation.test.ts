@@ -69,3 +69,13 @@ test('does not treat source metadata or ingestion time as market-value mismatche
   );
   assert.equal(result.valid, true);
 });
+
+test('rejects out-of-order and structurally invalid source candles', () => {
+  const result = reconcileCandleSources(
+    [candle(intervalMs), candle(0)],
+    [candle(0, { source: 'websocket', volume: -1 })]
+  );
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.includes('historical series is not strictly chronological'));
+  assert.ok(result.errors.some(error => error.includes('stream 0: volume cannot be negative')));
+});
