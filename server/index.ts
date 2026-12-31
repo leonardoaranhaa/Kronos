@@ -328,6 +328,7 @@ bridge.on('prediction', prediction => {
 
 feed.on('status', data => broadcast({ type: 'FEED_STATUS', payload: data }));
 feed.on('feed-error', data => broadcast({ type: 'FEED_ERROR', payload: data }));
+feed.on('reconciliation', data => broadcast({ type: 'DATA_RECONCILIATION', payload: data }));
 feed.on('heartbeat', (data: { at?: number }) => session.noteFeedHeartbeat(data.at ?? Date.now()));
 
 feed.on('candle', (candle: CanonicalCandle) => {
@@ -575,6 +576,9 @@ if (existsSync(join(distDir, 'index.html'))) {
 async function bootstrap() {
   await loadHistoricalData();
   await catchUpHistory();
+  if (FEED_MODE === 'binance' && history.retained.length) {
+    feed.setHistoricalBaseline(history.retained);
+  }
   aranha.startBackground();
   crawler.start();
   futuresLive.start();
