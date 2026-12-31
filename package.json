@@ -43,7 +43,8 @@
     "backtest:aranha": "tsx server/aranha/cli.ts",
     "backtest:crawler": "tsx server/crawler/cli.ts",
     "research": "tsx server/research-cli.ts",
-    "research:m3": "tsx server/research-m3-cli.ts"
+    "research:m3": "tsx server/research-m3-cli.ts",
+    "test:snapshot": "tsx --test tests/snapshot-verification.test.ts"
   },
   "dependencies": {
     "cors": "^2.8.5",
