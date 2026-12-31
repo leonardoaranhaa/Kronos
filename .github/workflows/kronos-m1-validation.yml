@@ -60,6 +60,6 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
       - name: Run candle integrity tests
-        run: npm run test:candles && npm run test:reconciliation && npm run test:snapshot && npm run test:import
+        run: npm run test:candles && npm run test:reconciliation && npm run test:snapshot && npm run test:binance && npm run test:import
       - name: Type-check and build
         run: npm run build
