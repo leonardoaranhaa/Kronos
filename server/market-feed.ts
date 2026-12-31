@@ -10,6 +10,14 @@ type BinanceKlineMessage = {
   k?: { t: number; T: number; s: string; i: string; o: string; h: string; l: string; c: string; v: string; q?: string; x: boolean };
 };
 
+export function reconcileStreamCandle(
+  historicalBaseline: ReadonlyMap<number, CanonicalCandle>,
+  streamCandle: CanonicalCandle
+) {
+  const historical = historicalBaseline.get(streamCandle.openTime);
+  return historical ? reconcileCandleSources([historical], [streamCandle]) : null;
+}
+
 export function parseBinanceKline(payload: unknown, ingestedAt = Date.now()): CanonicalCandle | null {
   const message = payload as BinanceKlineMessage;
   const kline = message?.k;
@@ -135,11 +143,8 @@ export class MarketFeed extends EventEmitter {
           this.emit('feed-error', { message: 'Rejected invalid Binance candle', errors: validation.errors });
           return;
         }
-        const historical = this.historicalBaseline.get(candle.openTime);
-        if (historical) {
-          const reconciliation = reconcileCandleSources([historical], [candle]);
-          this.emit('reconciliation', reconciliation);
-        }
+        const reconciliation = reconcileStreamCandle(this.historicalBaseline, candle);
+        if (reconciliation) this.emit('reconciliation', reconciliation);
         this.emit('candle', candle);
       } catch (error) {
         this.emit('feed-error', { message: 'Could not parse Binance stream message', error: String(error) });
