@@ -1,4 +1,5 @@
 import { CanonicalCandle } from '../shared/types';
+import { validateCanonicalCandle } from './candle-validation';
 
 export interface CandleValueMismatch {
   openTime: number;
@@ -43,6 +44,15 @@ export function reconcileCandleSources(
   const errors: string[] = [];
   const reference = historical[0] ?? stream[0];
   const all = [...historical, ...stream];
+  for (const [sourceName, series] of [['historical', historical], ['stream', stream]] as const) {
+    let previousOpenTime = -Infinity;
+    for (const candle of series) {
+      const validation = validateCanonicalCandle(candle);
+      if (!validation.valid) errors.push(...validation.errors.map(error => `${sourceName} ${candle.openTime}: ${error}`));
+      if (candle.openTime <= previousOpenTime) errors.push(`${sourceName} series is not strictly chronological`);
+      previousOpenTime = candle.openTime;
+    }
+  }
 
   if (historical.length === 0) errors.push('historical series is empty');
   if (stream.length === 0) errors.push('stream series is empty');
