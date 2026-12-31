@@ -1,9 +1,10 @@
 import { loadEnvFile } from './load-env';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CanonicalCandle } from '../shared/types';
 import { auditCandleCoverage, auditCandleSeries, intervalToMilliseconds } from './candle-validation';
 import { getNextBinanceCursor, normalizeBinanceKlineRow, sha256Content } from './binance-import-core';
+import { verifySnapshotIntegrity } from './snapshot-verification';
 
 loadEnvFile();
 
@@ -119,6 +120,13 @@ async function main() {
     quality: combinedQuality,
     coverage
   };
+  const persistedRaw = await readFile(rawPath, 'utf8');
+  const persistedNormalized = await readFile(normalizedPath, 'utf8');
+  const integrity = verifySnapshotIntegrity(manifest, persistedRaw, persistedNormalized);
+  if (!integrity.valid) {
+    throw new Error(`Persisted snapshot integrity verification failed: ${integrity.errors.join('; ')}`);
+  }
+
   const manifestPath = join(manifestDir, `${stem}.manifest.json`);
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
 
