@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBinanceKline } from '../server/market-feed';
+import { parseBinanceKline, reconcileStreamCandle } from '../server/market-feed';
 
 const closed = {
   e: 'kline',
@@ -42,7 +42,7 @@ test('ignores non-kline messages', () => {
   assert.equal(parseBinanceKline({ e: '24hrTicker' }), null);
 });
 
-test('live feed baseline rejects mismatched series and emits parity results for matching timestamps', async () => {
+test('live feed baseline rejects mismatched series', async () => {
   const { MarketFeed } = await import('../server/market-feed');
   const feed = new MarketFeed('binance');
   const baseline = {
@@ -62,4 +62,37 @@ test('historical baseline can only be installed on live Binance feeds', async ()
   const feed = new MarketFeed('replay');
   assert.throws(() => feed.setHistoricalBaseline([]), /only available in Binance live mode/);
   feed.stop();
+});
+
+test('reconciles each finalized stream candle against its historical timestamp', () => {
+  const historical = {
+    venue: 'binance', symbol: 'BTCUSDT', interval: '5m',
+    openTime: 1_700_000_000_000, closeTime: 1_700_000_299_999,
+    open: 35000, high: 35100, low: 34900, close: 35050,
+    volume: 12.5, quoteVolume: 438000,
+    source: 'historical' as const, ingestedAt: 1_700_000_300_100
+  };
+  const stream = { ...historical, source: 'websocket' as const, ingestedAt: 1_700_000_301_000 };
+  const baseline = new Map([[historical.openTime, historical]]);
+  const result = reconcileStreamCandle(baseline, stream);
+  assert.ok(result);
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.mismatches, []);
+
+  const changed = { ...stream, close: 35051 };
+  const mismatch = reconcileStreamCandle(baseline, changed);
+  assert.ok(mismatch);
+  assert.equal(mismatch.valid, false);
+  assert.deepEqual(mismatch.mismatches, [{ openTime: historical.openTime, fields: ['close'] }]);
+});
+
+test('stream reconciliation returns null when no historical candle matches', () => {
+  const result = reconcileStreamCandle(new Map(), {
+    venue: 'binance', symbol: 'BTCUSDT', interval: '5m',
+    openTime: 1_700_000_000_000, closeTime: 1_700_000_299_999,
+    open: 35000, high: 35100, low: 34900, close: 35050,
+    volume: 12.5, quoteVolume: 438000,
+    source: 'websocket', ingestedAt: 1_700_000_301_000
+  });
+  assert.equal(result, null);
 });
