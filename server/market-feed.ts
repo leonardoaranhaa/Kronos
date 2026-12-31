@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import WebSocket from 'ws';
 import { CanonicalCandle } from '../shared/types';
 import { auditCandleSeries, validateCanonicalCandle } from './candle-validation';
+import { reconcileCandleSources } from './candle-reconciliation';
 
 type FeedMode = 'replay' | 'binance';
 type BinanceKlineMessage = {
@@ -46,6 +47,7 @@ export class MarketFeed extends EventEmitter {
   private status = 'stopped';
   private replayCandles: CanonicalCandle[] = [];
   private replayIndex = 0;
+  private historicalBaseline = new Map<number, CanonicalCandle>();
 
   constructor(mode: FeedMode = 'binance') {
     super();
@@ -62,6 +64,21 @@ export class MarketFeed extends EventEmitter {
     }
     this.replayCandles = createReplaySequence(candles);
     this.replayIndex = 0;
+  }
+
+  /**
+   * Installs a read-only historical baseline for live REST/stream parity checks.
+   * The baseline is never mutated and does not gate or alter emitted stream candles.
+   */
+  public setHistoricalBaseline(candles: CanonicalCandle[]): void {
+    if (this.mode !== 'binance') throw new Error('Historical baseline is only available in Binance live mode');
+    const quality = auditCandleSeries(candles);
+    if (!quality.valid) throw new Error(`Historical baseline is invalid: ${quality.errors.join('; ')}`);
+    if (candles.some(candle => candle.venue !== 'binance' || candle.source !== 'historical' ||
+        candle.symbol !== this.symbol || candle.interval !== this.interval)) {
+      throw new Error('Historical baseline must contain matching Binance historical candles');
+    }
+    this.historicalBaseline = new Map(candles.map(candle => [candle.openTime, candle]));
   }
 
   public getStatus(): string { return this.status; }
@@ -117,6 +134,11 @@ export class MarketFeed extends EventEmitter {
         if (!validation.valid) {
           this.emit('feed-error', { message: 'Rejected invalid Binance candle', errors: validation.errors });
           return;
+        }
+        const historical = this.historicalBaseline.get(candle.openTime);
+        if (historical) {
+          const reconciliation = reconcileCandleSources([historical], [candle]);
+          this.emit('reconciliation', reconciliation);
         }
         this.emit('candle', candle);
       } catch (error) {
